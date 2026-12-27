@@ -46,7 +46,7 @@ Backend validates the form, allocates a unique ticket ID, and preserves the mapp
 {"ticketId":"MKT-1001","status":"queued","statusUrl":"/api/tickets/MKT-1001"}
 ```
 
-HTTP 202 Accepted means queued, not drafted. Return 400 for validation failure or 409 for same submission key with a different request.
+The backend emits this 202 only after validating the explicit queue acknowledgment from interface 2. It means queued, not drafted. Return 400 for validation failure or 409 for same submission key with a different request. On an unconfirmed acknowledgment show submission unconfirmed (e.g. HTTP 503 with ticketId and statusUrl); retain the ID for reconciliation. Do not claim queued from an empty response.
 
 ## 2. Python web backend → Logic App HTTP request trigger
 
@@ -65,13 +65,13 @@ The backend calls the configured HTTPS trigger URL (credential from secure serve
 
 Required: ticketId, pageId, field, operation, request. notes is optional. Reject other fields, unknown page/component, unsupported operation and oversized text. Allowed pages are summer-plans and device-upgrades; allowed fields headline, body and ctaText; operation replace only.
 
-Logic Apps validates and queues, then responds (interface 3):
+Logic Apps validates and queues, then returns an explicit HTTP Response action with status 202 and content type application/json after successful Service Bus enqueue (interface 3):
 
 ```json
 {"ticketId":"MKT-1001","status":"queued"}
 ```
 
-HTTP 202 on successful send; a malformed ticket returns 400 and a queue failure returns an appropriate non-2xx error. Use bounded HTTP retries with the same ticket ID. If the backend writes a queued status record after acknowledgement, conditionally create it only if absent; never overwrite worker progress. If submission is uncertain, check by ticket ID rather than issuing a new ticket.
+A Request trigger without a Response action may return HTTP 202 before enqueue; the backend must require valid JSON with matching ticketId and status="queued", not just HTTP status. A malformed ticket returns 400; a confirmed queue failure returns an appropriate non-2xx error. Empty/malformed 202, mismatched ID or timeout is submission unconfirmed. Use bounded HTTP retries with the same ticket ID. If the backend writes a queued status record after acknowledgement, conditionally create it only if absent; never overwrite worker progress. If submission is uncertain, check by ticket ID rather than issuing a new ticket.
 
 ## 3. Logic App → Azure Service Bus
 
@@ -131,7 +131,7 @@ response = client.responses.create(
 )
 ```
 
-The agent already has the versioned marketing-content-editor skill, its instructions and precisely two function-tool definitions. The worker sends the ticket object as serialized JSON, not the whole build skill. The agent can return requests for tools before a final draft. Use the agent-specific Responses endpoint, not the project/model endpoint. Retain actual conversation ID and version in the ticket audit. A new ticket never shares the preceding ticket's conversation.
+The agent already has the versioned marketing-content-editor skill, its instructions and precisely two function-tool definitions. The worker sends the ticket object as serialized JSON, not the whole build skill. The agent can return requests for tools before a final draft. Use the agent-specific Responses endpoint, not the project/model endpoint. On all calls omit store or set store=true and do not use previous_response_id; continue tool turns in the same conversation. Retain actual conversation ID and version in the ticket audit. A new ticket never shares the preceding ticket's conversation.
 
 ## 6. Foundry → get_page → Foundry
 
@@ -359,6 +359,8 @@ The local UI renders these values as escaped text in known template components. 
 - Valid MKT-1003: field ctaText becomes "Switch online" using OFFER-1; ctaUrl remains /plans. If based on stale revision, 409; re-draft/review required.
 - Repeat same ticket ID/payload: no duplicate processing or final draft. Same ID/different payload: conflict, audit, no overwrite.
 - Attempt other-page or unknown tool: block, no arbitrary code execution.
-- Simulated 429 or timeout: bounded retry; preserve ticket ID; terminal failure/DLQ visible.
+- Failed Service Bus send: explicit non-2xx acknowledgment; no browser queued state. Simulated empty/malformed 202, wrong ticketId or timeout: submission unconfirmed, not queued; reconcile with the original ticket ID.
+- With approved fixture changed to $39, fresh MKT-1004 explicitly requests $35: blocked (proposedEdit=null, nonempty issues, no publishable draft). Fresh MKT-1005 requests the currently approved starting price: $39 draft for review, not published. Restore original $35 fixture after test.
+- Simulated model 429 or timeout: bounded retry; preserve ticket ID; terminal failure/DLQ visible.
 - Approve wrong draft/hash, publish before approval, publish after reject or change draft after approval: reject, no CMS mutation.
 - Count actual workflow runs, queue deliveries, all agent/tool turns, total input/output tokens where reported, time, validation results, approval time and cost per successful published update.
