@@ -5,7 +5,7 @@ description: Build a hands-on Azure marketing content automation demo with an HT
 
 # Marketing AI Azure Lab
 
-Version 2: Foundry prompt agent with the Microsoft Copilot harness (not a hosted agent).
+Version 2.1: Foundry prompt agent with the Microsoft Copilot harness (not a hosted agent), with end-to-end interface contracts.
 
 ## 1. Outcome
 
@@ -14,6 +14,8 @@ Act as my Azure solution engineer and coding coach. Build a small but real end-t
 A fictional company, Cascade Mobile, needs marketing employees to request changes to its website. A request becomes a ticket; a Foundry prompt agent drafts a change using approved brand facts; a human reviews it; only approved content is published to a **mock** CMS. Show before/after content and every state transition.
 
 Assume I have authorized GitHub Copilot tools for Azure Portal/CLI, a subscription in which I may create resource groups, and access to Microsoft Foundry. Verify actual access and quotas; do not assume a specific SKU, model or region is available.
+
+**Required implementation reference:** Read [Interface contracts](references/interface-contracts.md) before writing code. It defines the input/output samples, API routes, queue message, tool invocations and outputs, draft record, approval, publish and CMS read for the same ticket. Implement schemas and tests from those contracts; use those details where this overview is abbreviated.
 
 ## 2. Architecture at a glance
 
@@ -97,7 +99,7 @@ Use simple structured components (headline, body, CTA text and URL), not arbitra
 
 ### Phase B: Logic Apps and queue
 
-Create a Logic App with "When an HTTP request is received" trigger. Define the request JSON schema (ticket contract in Section 5), require IDs and fields, reject malformed/missing fields (400; add explicit validation if trigger schema alone is insufficient). Limit field length, allowed operation/component and known IDs. Add Service Bus "Send message" action, body = validated ticket JSON, MessageId = ticketId, content type application/json. Use the actual connector's required encoding/format so the worker receives exactly one decoded JSON object. Send an HTTP 202 with ticketId only after enqueue succeeds; failure returns appropriate error, not success.
+Create a Logic App with "When an HTTP request is received" trigger. Define the request JSON schema (ticket contract in Section 5), require IDs and fields, reject malformed/missing fields (400; add explicit validation if trigger schema alone is insufficient). Limit field length, allowed operation/component and known IDs. Use the interface-contract field names and leave broker duplicate detection disabled for the initial lab; enforce payload conflict checks in application code. Add Service Bus "Send message" action, body = validated ticket JSON, MessageId = ticketId, content type application/json. Use the actual connector's required encoding/format so the worker receives exactly one decoded JSON object. Send an HTTP 202 with ticketId only after enqueue succeeds; failure returns appropriate error, not success.
 
 Wire local backend's form POST to trigger. Keep the endpoint credential server-side; use explicit timeouts and retry with the same ticketId. Confirm run history shows trigger -> validation -> queue send -> response. Use peek, not destructive receive, to inspect a sample message before enabling worker. Show the JSON at every step. A queued state is not proof that generation completed.
 
@@ -219,7 +221,7 @@ Expected: valid draft with OFFER-1, review and approved publish. If a different 
 
 ## 7. Deliverables and clean-up
 
-Produce a runnable repo with README, diagram, infrastructure definitions, workflow definition, Foundry prompt agent definition, versioned runtime skill source, two function tool schemas and Python handlers, Python source, fixture JSON, tests, local and cloud run instructions, secure configuration template without secrets, and a troubleshooting section for 401/403, quota/model availability, connector encoding, trigger URL, queue retry/DLQ and no stale publish. Add an explicit cleanup command scoped to the lab resource group (review resource list, confirm before deletion; never delete automatically), and explain which charges continue while idle. Give me Azure Portal navigation to inspect each service. Walk me through the first sample in plain language, focusing on the Logic Apps trigger, message body, Function trigger, Foundry agent request, tool calls, runtime skill, validator and explicit approval/publish boundaries.
+Produce a runnable repo with README, diagram, shared request/response schema definitions matching the interface-contract reference, infrastructure definitions, workflow definition, Foundry prompt agent definition, versioned runtime skill source, two function tool schemas and Python handlers, Python source, fixture JSON, tests, local and cloud run instructions, secure configuration template without secrets, and a troubleshooting section for 401/403, quota/model availability, connector encoding, trigger URL, queue retry/DLQ and no stale publish. Add an explicit cleanup command scoped to the lab resource group (review resource list, confirm before deletion; never delete automatically), and explain which charges continue while idle. Give me Azure Portal navigation to inspect each service. Walk me through the first sample in plain language, focusing on the Logic Apps trigger, message body, Function trigger, Foundry agent request, tool calls, runtime skill, validator and explicit approval/publish boundaries.
 
 ## 8. Official documentation
 
