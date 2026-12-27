@@ -1,0 +1,3 @@
+[submodule "agent-skills/external/microsoft/azure-skills"]
+	path = agent-skills/external/microsoft/azure-skills
+	url = https://github.com/microsoft/azure-skills.git

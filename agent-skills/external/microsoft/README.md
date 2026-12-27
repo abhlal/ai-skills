@@ -1,0 +1,9 @@
+# Microsoft Azure Skills (external)
+
+Source: [microsoft/azure-skills](https://github.com/microsoft/azure-skills/tree/0d4ddd407ee765b60b432b58b725ee0a7094e19e), pinned revision 0d4ddd407ee765b60b432b58b725ee0a7094e19e (retrieved 2026-12-27). Official publisher: Microsoft. MIT, [upstream license](https://github.com/microsoft/azure-skills/blob/0d4ddd407ee765b60b432b58b725ee0a7094e19e/LICENSE); included LICENSE.
+
+- [Foundry skill entrypoint](https://github.com/microsoft/azure-skills/blob/0d4ddd407ee765b60b432b58b725ee0a7094e19e/skills/microsoft-foundry/SKILL.md) — model deployment, agent creation, Copilot harness, evaluation, identity, private networking and fine-tuning.
+- [Managed Copilot harness workflow](https://github.com/microsoft/azure-skills/blob/0d4ddd407ee765b60b432b58b725ee0a7094e19e/skills/microsoft-foundry/foundry-agent/create/create-managed-harness.md) — relevant to the Marketing AI Azure lab.
+- [Reference-only Foundry skill snapshot](microsoft-foundry.SKILL.upstream.md) — exact source for reading. Do not install this isolated file; its relative references and dependency script need the full upstream package.
+
+The `azure-skills` Git submodule points at the pinned full official repository so its many references, dependency scripts and configurations remain together. To fetch it after cloning our repo, run `git submodule update --init agent-skills/external/microsoft/azure-skills`. A ZIP download of our repo does not include submodule contents; use the upstream link instead. No code execution occurs merely from importing the reference snapshot. The full source contains executable scripts, MCP configuration, and workflows capable of Azure resource changes; review them and use only approved development environments and scoped identities. No installation, scripts executed, credentials connected, or Azure resources created. Follow official setup instructions when you deliberately choose to use the full plugin.
