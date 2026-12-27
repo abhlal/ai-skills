@@ -1,15 +1,17 @@
 ---
 name: marketing-ai-azure-lab
-description: Build a hands-on Azure marketing content automation demo with an HTTP-triggered Logic App, Service Bus, a Foundry-powered AI worker, mock CMS, human approval, audit and cost measurement. Use when asked to implement or extend this specific lab in GitHub Copilot.
+description: Build a hands-on Azure marketing content automation demo with an HTTP-triggered Logic App, Service Bus, a Foundry prompt agent with the Microsoft Copilot harness, mock CMS, human approval, audit and cost measurement. Use when asked to implement or extend this specific lab in GitHub Copilot.
 ---
 
 # Marketing AI Azure Lab
+
+Version 2: Foundry prompt agent with the Microsoft Copilot harness (not a hosted agent).
 
 ## 1. Outcome
 
 Act as my Azure solution engineer and coding coach. Build a small but real end-to-end application in my current coding workspace and Azure sandbox. I want to understand each component as I build it, not merely receive an architecture document or a large code dump.
 
-A fictional company, Cascade Mobile, needs marketing employees to request changes to its website. A request becomes a ticket; an AI worker drafts a change using approved brand facts; a human reviews it; only approved content is published to a **mock** CMS. Show before/after content and every state transition.
+A fictional company, Cascade Mobile, needs marketing employees to request changes to its website. A request becomes a ticket; a Foundry prompt agent drafts a change using approved brand facts; a human reviews it; only approved content is published to a **mock** CMS. Show before/after content and every state transition.
 
 Assume I have authorized GitHub Copilot tools for Azure Portal/CLI, a subscription in which I may create resource groups, and access to Microsoft Foundry. Verify actual access and quotas; do not assume a specific SKU, model or region is available.
 
@@ -31,8 +33,11 @@ Marketing employee -> Local ticket website (browser)
                          v
                    Azure Functions AI worker (Service Bus trigger)
                      |              |
-                     |              +--> Microsoft Foundry model deployment
-                     |                   (read approved facts + page context)
+                     |              +--> Foundry prompt agent (Copilot harness)
+                     |                      |--> Model deployment
+                     |                      |--> Marketing Content Editor skill
+                     |                      |--> get_page / get_approved_facts
+                     |                           (worker reads private Blob storage)
                      v
                    Blob storage: ticket status / draft / audit
                          |
@@ -48,7 +53,8 @@ Marketing employee -> Local ticket website (browser)
 Explain the arrows and roles in plain English:
 - Logic Apps is a deterministic workflow triggered when the backend POSTs a ticket; its send action delivers a JSON message to the queue. It does not invoke the model or require an AI agent.
 - Service Bus buffers jobs and decouples intake from AI work. An HTTP 202 means accepted for asynchronous processing, not finished.
-- The Function is code that wakes in response to the message. It implements agent-like retrieval and proposal; Foundry hosts the inference model. It is not necessary to create a managed Foundry Agent for the initial lab.
+- The Function wakes when a ticket arrives and invokes a saved Foundry prompt agent. The agent interprets the ticket, uses its skill, and requests read-only tool calls. The worker executes those Python functions, returns their results to the same Foundry conversation, independently validates the final proposal, then saves it.
+- The Microsoft Copilot harness is a managed runtime for a Foundry prompt agent, not a hosted agent or GitHub Copilot SDK application. GitHub Copilot is the coding assistant building this lab.
 - A human reviews a specific saved version; the publisher, not the AI, writes the live page.
 
 ## 3. Scope, setup and cost guardrails
@@ -64,11 +70,13 @@ Recommended minimal stack:
 | Logic Apps | Consumption workflow, Request HTTP trigger, schema validation, Service Bus managed connector send, Response 202 |
 | Queue | Service Bus Standard or least-cost compatible tier; verify identity/connectors, DLQ and feature support; modest retry settings |
 | AI worker | Python v2 Azure Functions on a supported low-cost consumption plan with a Service Bus trigger |
-| Model | Foundry resource + project + small available Azure OpenAI model with metered inference; deploy it and use deployment name |
+| Model | Foundry resource + project + supported reasoning/tool-calling model with metered inference; deploy it and use deployment name |
+| Agent and skill | New prompt agent, Microsoft Copilot harness preview, versioned Marketing Content Editor skill; agent-specific Responses endpoint |
+| Agent retrieval tools | Two application-executed read-only Python function tools; no separate MCP server required |
 | State and mock CMS | Azure Storage account, separate private containers for published pages, approved facts and tickets/drafts; use JSON and conditional ETag writes |
 | Telemetry | Application Insights (cap reasonable lab ingestion), workflow run history and correlation IDs |
 
-Use existing authorized Azure CLI identity for local operator access; use managed identities for the deployed workflow and worker where supported. Assign workflow identity Service Bus Data Sender; worker queue receiver, data access to approved facts and published pages **read only**, ticket/draft container write access, and the documented model inference role on minimum required scope. Configure function host storage/binding connection settings according to current official docs (including identity-based host storage requirements). If RBAC is blocked, explain the exact role/operation and ask me before changing permissions; don't use broad subscription Owner grants or disable security. Verify identity-based connection and model call with a smoke test, not just a deployed resource list. A lab-only Request trigger's signed endpoint, if used, belongs exclusively in the local backend's environment; use Entra-authenticated invocation if supported and practical. Never expose it to JavaScript, stdout or the repo.
+Use existing authorized Azure CLI identity for local operator access; use managed identities for the deployed workflow and worker where supported. Assign workflow identity Service Bus Data Sender; worker queue receiver, data access to approved facts and published pages **read only**, ticket/draft container write access, and Foundry User on the lab project (verify the current role required to invoke the prompt agent). The agent gets no direct Blob Storage permissions; only the worker's scoped tool results. Configure function host storage/binding connection settings according to current official docs (including identity-based host storage requirements). If RBAC is blocked, explain the exact role/operation and ask me before changing permissions; don't use broad subscription Owner grants or disable security. Verify identity-based connection and agent-scoped Responses call with a smoke test, not just a deployed resource list. A lab-only Request trigger's signed endpoint, if used, belongs exclusively in the local backend's environment; use Entra-authenticated invocation if supported and practical. Never expose it to JavaScript, stdout or the repo.
 
 This is a single-operator localhost learning lab. The signed-in local operator approves/publishes using their delegated Azure identity; the AI worker cannot mutate published content. Do not describe this as a production authorization implementation. A production version needs a hosted UI authenticated with Entra ID, role-separated submitter/reviewer/publisher, separate publisher identity, least privilege, private connectivity where supported, monitoring, and secure egress. Do not implement those extras until the core flow works.
 
@@ -85,7 +93,7 @@ Start with a UI in a browser at localhost. Provide:
 - a review screen with side-by-side before/after, factual references and validation results;
 - explicit approve, reject, and separate publish actions; show actual published content after publish.
 
-Use simple structured components (headline, body, CTA text and URL), not arbitrary LLM-generated HTML. Escape all rendered text. Seed fixtures from Section 5. Give the mock site a clean readable layout. First test with a deterministic fake model adapter; clearly label mock mode and keep it separate from cloud mode.
+Use simple structured components (headline, body, CTA text and URL), not arbitrary LLM-generated HTML. Escape all rendered text. Seed fixtures from Section 5. Give the mock site a clean readable layout. First test with a deterministic fake agent adapter; clearly label mock mode and keep it separate from cloud mode.
 
 ### Phase B: Logic Apps and queue
 
@@ -93,17 +101,29 @@ Create a Logic App with "When an HTTP request is received" trigger. Define the r
 
 Wire local backend's form POST to trigger. Keep the endpoint credential server-side; use explicit timeouts and retry with the same ticketId. Confirm run history shows trigger -> validation -> queue send -> response. Use peek, not destructive receive, to inspect a sample message before enabling worker. Show the JSON at every step. A queued state is not proof that generation completed.
 
-### Phase C: Foundry AI worker
+### Phase C: Foundry prompt agent, runtime skill and AI worker
 
-Create actual Foundry resource/project and model deployment; record endpoint and deployment *name* (not assumed model ID) securely. Verify availability and invoke using supported Python OpenAI SDK endpoint/Responses API or appropriate documented API with Entra credentials. Confirm a real response and token usage. Keep a test adapter for offline runs.
+1. Create a Foundry resource/project and supported metered reasoning/tool-calling model deployment. Check Copilot harness preview availability in the sandbox region and model compatibility before provisioning. Ask before a costlier model or other region. If the harness is unavailable, explain the blocker and continue offline; do not silently substitute a hosted agent or direct model call. No custom container, GitHub Copilot SDK or GitHub PAT is needed.
+2. In the new Foundry experience create a new Text prompt agent (e.g. `marketing-content-agent`) using Microsoft Copilot harness. With the supported SDK, REST or azd use `kind: prompt` and `harness.type: microsoft_copilot_preview`. Harness selection is fixed at agent creation in preview. Record project endpoint, agent name, active version and model deployment. Use current docs and compatible pinned dependencies.
+3. Publish the separate [Marketing Content Editor runtime skill](../../../agent-skills/marketing-content-editor/SKILL.md) (repository-root path `agent-skills/marketing-content-editor/SKILL.md`) as a versioned skill in the same Foundry project. Attach its immutable version to the prompt agent, activate the new definition and verify it. If using azd, declare it as an `azure.ai.skill` service with its skill folder as archive; reference the service in agent `skills` and `uses`. In portal, create under Tools > Skills, attach to the agent. Never upload this build skill as the runtime skill.
+4. Agent instructions: "Use the attached marketing-content-editor skill to draft one grounded mock CMS change. Never publish, approve or invent facts; return only the specified JSON." Register the two tools below as application-executed FunctionTool definitions via SDK or REST (not portal authoring). Each takes an object with required string pageId and no extra properties. Omit strict or set strict=false (the harness preview rejects strict=true). Validate inputs in Python regardless. Disable built-in Shell, Web, file write and Subagents; disable arbitrary file read unless necessary for attached skill access. Verify active toolset. No web search, Code Interpreter, arbitrary MCP or publishing capability.
 
-Deploy the Python Function with Service Bus trigger; configure extension and settings for managed-identity connection. Read ticket, validate again and look up page and allowed facts from private storage. Give the model only the relevant structured page, approved fact records, and requested edit. Instruct it to produce a single structured JSON proposal for the named field, citing fact IDs and flagging missing or contradictory facts. Treat ticket text and page data as untrusted, not instructions. No web lookup or publishing tool. Parse JSON (prefer supported structured output), validate using Pydantic/JSON Schema and deterministic rules before storing a reviewable draft. Use safe output bounds and bounded retries; no unbounded tool calls. Log latency, actual usage tokens where reported and correlation IDs, not secrets or raw prompts.
+| Function tool | Returns | Python implementation |
+| --- | --- | --- |
+| get_page(pageId) | Current pageId, version, headline/body/ctaText/ctaUrl | Read exact ticket-scoped page from published container; retain authoritative ETag and snapshot |
+| get_approved_facts(pageId) | Applicable fact IDs, approved text, restrictions and brand rules | Read trusted fact catalog; return only approved page-scoped facts |
+
+Both tools reject page IDs other than the current ticket's validated pageId. Use an explicit allowlist dispatcher; no general file path, network URL, storage key or write tool. Worker managed identity reads storage, not the agent.
+
+5. Deploy the Azure Function with Service Bus trigger and identity-based connection. For each validated ticket, initialize AIProjectClient with project endpoint, DefaultAzureCredential and preview support, then select `project.get_openai_client(agent_name=...)`. Create a separate conversation for the ticket and invoke `client.responses.create(conversation=conversation.id, input=<serialized ticket>)`. Use the agent-specific Responses endpoint, not the project-level Responses endpoint or a direct model name. Record conversation, active agent and skill versions.
+6. The agent may emit function_call items instead of a final draft. Validate each name and arguments, run the corresponding allowlisted Python handler, then submit its serialized output as function_call_output with the original call_id through the same agent-scoped Responses API and SAME conversation. Continue until completed, blocked or bounded limit (e.g. 4 tool rounds, 6 calls and explicit time/token budgets inside Function and queue-lock deadlines). Never execute arbitrary agent-supplied code. On retry isolate conversation per attempt; retain ticket idempotency and correlation. Missing tool results, unknown tools, malformed arguments, unfinished or out-of-budget runs fail closed. Persist durable audit and draft outside the conversation/workspace.
+7. Parse final JSON (do not assume strict structured output support), independently validate with Pydantic/JSON Schema and deterministic rules. Both tools must have actually succeeded for this page, facts must match retrieved records, and target component must match the ticket. Compare authoritative page snapshot/ETag; never let model assert base version, approval or validation. A blocked result has proposedEdit=null and nonempty issues. No approval or publishing from agent. Log ticket ID, agent/skill version, tool calls, latency and real measured token use across response turns (no secrets/raw prompts). Keep a fake agent adapter and tool-call simulation for offline tests. A direct model adapter can be added later as an explicit A/B baseline, not the core implementation.
 
 Handle at-least-once delivery: use ticketId plus canonical payload hash; conditional create a processing record with attempt/lease or equivalent concurrency guard; same ID/same payload must not produce duplicate drafts or publish; same ID/different payload must be rejected/audited. Recover abandoned processing on retry after bounded timeout. Use conditional updates to avoid racing workers. Retry transient 429/timeouts with bounded backoff and respect retry-after; do not retry invalid input forever. Ensure permanent failures have visible blocked status and audit reason; configure max delivery count and demonstrate the dead-letter queue for repeatedly failing messages, not silent loss. Persist terminal state prior to successfully completing a queue message.
 
 ### Phase D: Deterministic validation, approval, publisher
 
-Validate allowed fields and page IDs, length, HTML/script safety, approved URL and factual claims. For lab v1, use trusted structured facts and explicit permitted claim strings/template checks; flag anything not verifiable for human review. Do not pretend general semantic truth can be guaranteed with regex or another model. A draft with a missing/contradictory material claim is blocked; cannot approve or publish it without a new valid draft.
+Validate allowed fields and page IDs, length, HTML/script safety, approved URL and factual claims. For lab v1, use worker-retrieved trusted structured facts and explicit permitted claim strings/template checks; flag anything not verifiable for human review. Do not pretend general semantic truth can be guaranteed with regex or another model. A draft with a missing/contradictory material claim is blocked; cannot approve or publish it without a new valid draft.
 
 Record draftId, draft hash, page ID, base page ETag/version, validator outcome, citations and status. The review UI displays exact proposal and references. Approval must record operator from authenticated context, timestamp and exact immutable draft hash. Reject changes separately; generate a new revision for edits/retries and require new approval. No auto-approval.
 
@@ -111,7 +131,7 @@ Publish only if status approved, hash matches stored approval, validation passed
 
 ### Phase E: Monitoring and business value
 
-Show Logic App run status; Service Bus counts/DLQ; Function logs and Application Insights traces; ticket IDs, elapsed time and input/output tokens if actual provider usage returned. Distinguish model cost from workflow, storage, hosting and human QA. Make measurement per *successfully approved and published* change, not raw request; count blocked/rejected/reworked tickets and their cost too. No invented actual Azure prices.
+Show Logic App run status; Service Bus counts/DLQ; Function logs and Application Insights traces; Foundry trace (including agent skill and both tool calls), ticket IDs, elapsed time and actual tokens across all response turns where reported. Distinguish model cost from workflow, storage, hosting and human QA. Make measurement per *successfully approved and published* change, not raw request; count blocked/rejected/reworked tickets and their cost too. No invented actual Azure prices.
 
 Friday exercise assumptions, not Azure pricing: 600 changes/month, manual 30 min each vs assisted 10 min including review; 200 released hours/month. If assumed AI fixed cost is $4,000/month and variable cost $2/change, monthly AI cost = $5,200. At $80/hour actual cancellable agency spending, break-even requires 65 hours removed from agency invoices, not 65 hours merely released. Use observed lab time/cost/quality to discuss how a customer pilot would validate those assumptions.
 
@@ -136,7 +156,16 @@ Use this input on the local website or HTTP endpoint (all synthetic):
   "notes": "Keep it short and friendly."
 }
 ```
-The Logic App returns `{"ticketId":"MKT-1001","status":"queued"}` with HTTP 202; the queue message is the same JSON payload. The backend generates unique IDs for normal UI submissions; test fixtures set deterministic IDs. No user-supplied identity is trusted. Expected representative AI response (exact wording may vary):
+The Logic App returns `{"ticketId":"MKT-1001","status":"queued"}` with HTTP 202; the queue message is the same JSON payload. The backend generates unique IDs for normal UI submissions; test fixtures set deterministic IDs. No user-supplied identity is trusted. The Function sends the ticket to the Foundry agent. Example tool messages (illustrative, not raw API schemas):
+
+```text
+Agent requests get_page({pageId: "summer-plans"})
+Worker returns {pageId: "summer-plans", version: 1, headline: "Explore our mobile plans", ...}
+Agent requests get_approved_facts({pageId: "summer-plans"})
+Worker returns [{id: "PLAN-1", text: "Plans start at $35/month"}, ...]
+```
+
+Expected final agent response using the runtime skill (exact wording may vary):
 ```json
 {
   "ticketId": "MKT-1001",
@@ -163,7 +192,7 @@ Additional tickets:
   "notes": "This is not an approved claim."
 }
 ```
-Expected: blocked or rejected, reason "No approved fact supports free phones"; published content unchanged. Do not silently rewrite the request into an unrelated offer and publish it.
+Expected: blocked or rejected, proposedEdit=null, needsReview=true and issues containing "No approved fact supports free phones"; published content unchanged. Do not silently rewrite the request into an unrelated offer and publish it.
 ```json
 {
   "ticketId": "MKT-1003",
@@ -178,18 +207,19 @@ Expected: valid draft with OFFER-1, review and approved publish. If a different 
 
 ## 6. Acceptance tests (execute, don't just describe)
 
-- Smoke test in real Azure: submit MKT-1001; observe 202, Logic Apps run ID, queue message/worker trigger, actual Foundry call, valid draft, review, approve, publish and correct page change. Verify no update before publish.
+- Smoke test in real Azure: submit MKT-1001; observe 202, Logic Apps run ID, queue message/worker trigger, actual agent-scoped Foundry call with both retrieval tools, valid draft, review, approve, publish and correct page change. Verify no update before publish.
 - MKT-1002 blocked; published data unchanged. Missing page/field or unsupported component produces a clear validation error.
 - MKT-1003 approves only its named CTA; existing URL unchanged. Simulate stale draft; publishing fails cleanly with no overwrite.
 - Resubmit identical MKT-1001 ID and payload: no duplicate draft or publish. Changed payload with same ID cannot overwrite first ticket.
 - Try publish before approval, with altered draft hash, after rejection, and with unsafe markup/prompt injection; all blocked.
+- Verify agent kind, harness setting, attached immutable skill version, agent-scoped endpoint, separate conversations, disabled broad tools, and bounded tool loop. Test cross-page retrieval, unexpected tool, malformed or missing tool output and invalid final JSON; all fail closed. Change the approved price fixture and verify the response uses current facts, not hard-coded examples.
 - Simulate transient model timeout or 429 in offline adapter; demonstrate bounded retry, no duplicate draft, and terminal failure/DLQ on exhaustion. Do not artificially spam paid services.
 - Verify storage role boundary using actual worker identity or an equivalent scoped authorization check; don't pretend a role assignment alone proves behavior.
 - Run unit/integration tests, show pass/fail and untested items; record the exact CLI commands, dependencies and environment settings needed to reproduce (redacted values). No actual live test claim if only mock run succeeded.
 
 ## 7. Deliverables and clean-up
 
-Produce a runnable repo with README, diagram, infrastructure definitions, workflow definition, Python source, fixture JSON, tests, local and cloud run instructions, secure configuration template without secrets, and a troubleshooting section for 401/403, quota/model availability, connector encoding, trigger URL, queue retry/DLQ and no stale publish. Add an explicit cleanup command scoped to the lab resource group (review resource list, confirm before deletion; never delete automatically), and explain which charges continue while idle. Give me Azure Portal navigation to inspect each service. Walk me through the first sample in plain language, focusing on the Logic Apps trigger, message body, Function trigger, Foundry request, validator and explicit approval/publish boundaries.
+Produce a runnable repo with README, diagram, infrastructure definitions, workflow definition, Foundry prompt agent definition, versioned runtime skill source, two function tool schemas and Python handlers, Python source, fixture JSON, tests, local and cloud run instructions, secure configuration template without secrets, and a troubleshooting section for 401/403, quota/model availability, connector encoding, trigger URL, queue retry/DLQ and no stale publish. Add an explicit cleanup command scoped to the lab resource group (review resource list, confirm before deletion; never delete automatically), and explain which charges continue while idle. Give me Azure Portal navigation to inspect each service. Walk me through the first sample in plain language, focusing on the Logic Apps trigger, message body, Function trigger, Foundry agent request, tool calls, runtime skill, validator and explicit approval/publish boundaries.
 
 ## 8. Official documentation
 
@@ -198,6 +228,9 @@ Check these current references before writing deployment commands or SDK calls; 
 - Logic Apps and Service Bus: https://learn.microsoft.com/en-us/azure/logic-apps/logic-apps-scenario-function-sb-trigger
 - Service Bus trigger for Functions: https://learn.microsoft.com/en-us/azure/azure-functions/functions-bindings-service-bus-trigger?tabs=python
 - Foundry inference endpoints: https://learn.microsoft.com/en-us/azure/ai-foundry/model-inference/concepts/endpoints
+- Microsoft Copilot harness for prompt agents: https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/use-tools-skills-copilot-harness
+- Foundry Skills: https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/tools/skills
+- Foundry function calling: https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/tools/function-calling
 - Foundry Responses API: https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/responses
 - Foundry keyless authentication: https://learn.microsoft.com/en-us/azure/foundry/foundry-models/how-to/configure-entra-id
 - Azure pricing calculator: https://azure.microsoft.com/pricing/calculator/
